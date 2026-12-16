@@ -393,13 +393,13 @@ func (e *extension) getMagicRange() views.Slice[netip.Prefix] {
 
 // Shutdown implements [ipnlocal.Extension].
 func (e *extension) Shutdown() error {
-	e.grantRefresh.Wait()
 	if e.ctxCancel != nil {
 		e.ctxCancel(errors.New("extension shutdown"))
 	}
 	if e.conn25 != nil {
 		e.conn25.client.shutdown()
 	}
+	e.grantRefresh.Wait()
 	return nil
 }
 
@@ -515,7 +515,7 @@ func (e *extension) onSelfChange(selfNode tailcfg.NodeView) {
 	}
 }
 
-// onPacketFilterChange implements the [ipnext.Hooks.OnPolicyChange] hook, bringing
+// onPacketFilterChange implements the [ipnext.Hooks.OnPacketFilterChange] hook, bringing
 // the grants stored with the connector's transit IP mappings back in line with
 // the packet filter the peer capabilities are now derived from.
 func (e *extension) onPacketFilterChange() {
