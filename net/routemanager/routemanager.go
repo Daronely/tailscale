@@ -384,6 +384,14 @@ func (m *Mutation) checkOpen() {
 	}
 }
 
+// Reserve ensures room for n additional operations without repeated growth of
+// the staging buffer. It does not stage operations or change their ordering.
+// Callers processing a full map can reserve the known batch size up front.
+func (m *Mutation) Reserve(n int) {
+	m.checkOpen()
+	m.ops = slices.Grow(m.ops, n)
+}
+
 // UpsertPeer stages an add or update of a peer. The peer's prefixes
 // come solely from n.AllowedIPs: entries that are single Tailscale
 // IPs (the peer's own addresses, or VIP service addresses it hosts)
@@ -519,6 +527,7 @@ func (m *Mutation) Commit() Result {
 	defer rm.mu.Unlock()
 
 	if len(m.ops) == 0 {
+		m.ops = nil // Also release storage reserved for an empty transaction.
 		// Nothing was staged, so nothing can have changed; return
 		// before allocating any of the diff-tracking state below.
 		return Result{}
@@ -565,7 +574,13 @@ func (m *Mutation) Commit() Result {
 		}
 	}
 
-	for _, op := range m.ops {
+	ops := m.ops
+	m.ops = nil
+	for i := range ops {
+		op := ops[i]
+		// The working state takes ownership of any needed prefix slices.
+		// Drop references from consumed operations, including superseded ones.
+		ops[i] = stagedOp{}
 		switch op.kind {
 		case opUpsert:
 			snapshot(op.peer.ID)
@@ -617,6 +632,7 @@ func (m *Mutation) Commit() Result {
 		}
 	}
 
+	ops = nil
 	if fullRebuild {
 		rm.rebuildAll(&res)
 	} else if len(dirty) > 0 {
