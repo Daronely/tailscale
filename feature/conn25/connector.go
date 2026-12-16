@@ -306,7 +306,7 @@ func (c *connector) refreshedPortsFor(
 	if err != nil {
 		// Registration refuses a grant it cannot parse rather than acting on a
 		// partial reading of it. A grant that stops parsing gets the same treatment.
-		c.logf("[Unexpected] unparseable grant for app %q from peer %v, permitting nothing: %v",
+		c.logf("unparseable grant for app %q from peer %v, permitting nothing: %v",
 			app, peerIP, err)
 		return views.Slice[tailcfg.ProtoPortRange]{}
 	}

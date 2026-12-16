@@ -294,13 +294,13 @@ func TestOnPolicyChangeConcurrentChange(t *testing.T) {
 	}
 	e := newTestExtension(t, c, g)
 
-	e.onPolicyChange()
+	e.onPacketFilterChange()
 	<-reading
 
 	// The filter changes, narrowing the grant, and fires its own refresh while
 	// the first is still parked holding the reading it supersedes.
 	g.set(grantFor(appName, `"tcp:443"`))
-	e.onPolicyChange()
+	e.onPacketFilterChange()
 
 	close(release)
 	e.grantRefresh.Wait()
@@ -341,11 +341,11 @@ func TestOnPolicyChangeCoalesces(t *testing.T) {
 
 	e := newTestExtension(t, c, g)
 
-	e.onPolicyChange()
+	e.onPacketFilterChange()
 	<-reading
 
 	for range 10 {
-		e.onPolicyChange()
+		e.onPacketFilterChange()
 	}
 
 	close(release)
@@ -390,12 +390,12 @@ func TestOnPolicyChangeNodeSwap(t *testing.T) {
 	}
 	e := newTestExtension(t, c, g)
 
-	e.onPolicyChange()
+	e.onPacketFilterChange()
 	<-reading
 
 	// A second filter change, still on the node the hook knows about, owes a
 	// further refresh once the parked one finishes.
-	e.onPolicyChange()
+	e.onPacketFilterChange()
 
 	// The node is swapped out before that refresh runs, as a profile change
 	// does, and the hook is not fired for the node that replaced it. Only the
@@ -423,7 +423,7 @@ func TestOnPolicyChangeNodeSwap(t *testing.T) {
 // again reconciles the grants the connector's mappings still hold.
 //
 // Becoming unconfigured does not reset the connector, so its mappings outlive
-// it, but [extension.onPolicyChange] drops the filter changes that arrive while
+// it, but [extension.onPacketFilterChange] drops the filter changes that arrive while
 // it lasts. The self node attribute that configures conn25 is not a filter
 // input, so nothing fires the hook again on the way back, and without a refresh
 // here the mappings would enforce the pre-revocation grant until they expire.
@@ -439,7 +439,7 @@ func TestOnSelfChangeRefreshesAfterUnconfigured(t *testing.T) {
 	g := &fakeGrants{caps: grantFor(appName, `"tcp:80"`, `"tcp:443"`)}
 	e := newTestExtension(t, c, g)
 
-	e.onPolicyChange()
+	e.onPacketFilterChange()
 	e.grantRefresh.Wait()
 
 	// The self node loses the conn25 attribute. The mapping stays registered.
@@ -451,7 +451,7 @@ func TestOnSelfChangeRefreshesAfterUnconfigured(t *testing.T) {
 	// The grant is narrowed while we are unconfigured, and the filter change
 	// carrying it is dropped.
 	g.set(grantFor(appName, `"tcp:443"`))
-	e.onPolicyChange()
+	e.onPacketFilterChange()
 	e.grantRefresh.Wait()
 
 	selfNode := makeSelfNode(t, []appctype.AppConnectorAttr{{
@@ -493,7 +493,7 @@ func TestProfileStateChangeReleasesNode(t *testing.T) {
 	c := newTestConnectorWithMapping(t, appName, peerNode, transitIP, []tailcfg.RawMessage{`"tcp:443"`})
 	e := newTestExtension(t, c, &fakeGrants{caps: grantFor(appName, `"tcp:443"`)})
 
-	e.onPolicyChange()
+	e.onPacketFilterChange()
 	e.grantRefresh.Wait()
 	if e.nodeBackend.Load() == nil {
 		t.Fatal("the policy change hook did not capture the node backend")

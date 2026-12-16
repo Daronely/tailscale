@@ -121,9 +121,9 @@ type extension struct {
 	clearAllDatapathFlows func()             // safe for concurrent access and only set at creation
 
 	// grantRefresh calls refreshGrants, serializing and coalescing the calls the policy change hook makes.
-	// Safe for concurrent access. See [extension.onPolicyChange].
+	// Safe for concurrent access. See [extension.onPacketFilterChange].
 	grantRefresh *coalescedop.CoalescedOp
-	// nodeBackend is the node backend the most recent [extension.onPolicyChange] read,
+	// nodeBackend is the node backend the most recent [extension.onPacketFilterChange] read,
 	// for [extension.refreshGrants] to reconcile the stored grants against.
 	nodeBackend syncs.AtomicValue[ipnext.NodeBackend]
 
@@ -254,7 +254,7 @@ func (e *extension) installHooks(dph *datapathHandler) error {
 
 	// Re-read the app grants of peers that have registered transit IPs, since
 	// a grant is a peer capability and so changes with the packet filter.
-	e.host.Hooks().OnPolicyChange.Add(e.onPolicyChange)
+	e.host.Hooks().OnPacketFilterChange.Add(e.onPacketFilterChange)
 
 	// Allow the client to send packets with Transit IP destinations
 	// in the link-local space.
@@ -393,6 +393,7 @@ func (e *extension) getMagicRange() views.Slice[netip.Prefix] {
 
 // Shutdown implements [ipnlocal.Extension].
 func (e *extension) Shutdown() error {
+	e.grantRefresh.Wait()
 	if e.ctxCancel != nil {
 		e.ctxCancel(errors.New("extension shutdown"))
 	}
@@ -505,7 +506,7 @@ func (e *extension) onSelfChange(selfNode tailcfg.NodeView) {
 	e.conn25.reconfig(cfg)
 	if !wasConfigured && cfg.isConfigured {
 		// Becoming unconfigured leaves the connector's mappings registered, and
-		// [extension.onPolicyChange] drops the filter changes that arrive while
+		// [extension.onPacketFilterChange] drops the filter changes that arrive while
 		// we are. Nothing fires the hook for those changes again once we are
 		// configured, since the self node attribute this reads is not a filter
 		// input, so reconcile the grants here rather than let the mappings keep
@@ -514,10 +515,10 @@ func (e *extension) onSelfChange(selfNode tailcfg.NodeView) {
 	}
 }
 
-// onPolicyChange implements the [ipnext.Hooks.OnPolicyChange] hook, bringing
+// onPacketFilterChange implements the [ipnext.Hooks.OnPolicyChange] hook, bringing
 // the grants stored with the connector's transit IP mappings back in line with
 // the packet filter the peer capabilities are now derived from.
-func (e *extension) onPolicyChange() {
+func (e *extension) onPacketFilterChange() {
 	nb := e.host.NodeBackend()
 	if nb == nil {
 		return
