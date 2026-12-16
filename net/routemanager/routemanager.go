@@ -163,6 +163,28 @@ const (
 	kindExtra
 )
 
+// prefixContributors stores the usual single owner inline. Shared prefixes
+// use many, containing all contributors; it is released when one owner remains.
+// Presence in byPrefix, not a sentinel node ID, distinguishes an empty entry.
+// This is mutable working state protected by RouteManager.mu, never published.
+type prefixContributors struct {
+	id   tailcfg.NodeID
+	kind contribKind
+	many map[tailcfg.NodeID]contribKind
+}
+
+func (c prefixContributors) all(yield func(tailcfg.NodeID, contribKind) bool) {
+	if c.many == nil {
+		yield(c.id, c.kind)
+		return
+	}
+	for id, kind := range c.many {
+		if !yield(id, kind) {
+			return
+		}
+	}
+}
+
 // scoreKey identifies a per-(node, prefix) score.
 type scoreKey struct {
 	id  tailcfg.NodeID
@@ -197,7 +219,7 @@ type RouteManager struct {
 
 	peers    map[tailcfg.NodeID]peerView
 	routes   map[tailcfg.NodeID]*PeerRoute
-	byPrefix map[netip.Prefix]map[tailcfg.NodeID]contribKind
+	byPrefix map[netip.Prefix]prefixContributors
 	scores   map[scoreKey]int
 	extras   map[tailcfg.NodeID][]netip.Prefix
 	prefs    Prefs
@@ -224,7 +246,7 @@ func New(logf logger.Logf) *RouteManager {
 		logf:      logf,
 		peers:     make(map[tailcfg.NodeID]peerView),
 		routes:    make(map[tailcfg.NodeID]*PeerRoute),
-		byPrefix:  make(map[netip.Prefix]map[tailcfg.NodeID]contribKind),
+		byPrefix:  make(map[netip.Prefix]prefixContributors),
 		scores:    make(map[scoreKey]int),
 		cgnatPfxs: make(set.Set[netip.Prefix]),
 		ulaPfxs:   make(set.Set[netip.Prefix]),
@@ -823,19 +845,37 @@ func (rm *RouteManager) applyRemove(id tailcfg.NodeID, dirty set.Set[netip.Prefi
 }
 
 func (rm *RouteManager) addContrib(id tailcfg.NodeID, pfx netip.Prefix, kind contribKind) {
-	nodes := rm.byPrefix[pfx]
-	if nodes == nil {
-		nodes = make(map[tailcfg.NodeID]contribKind)
-		rm.byPrefix[pfx] = nodes
+	c, exists := rm.byPrefix[pfx]
+	if !exists {
+		rm.byPrefix[pfx] = prefixContributors{id: id, kind: kind}
+	} else if c.many != nil {
+		c.many[id] = kind
+	} else if c.id == id {
+		c.kind = kind
+		rm.byPrefix[pfx] = c
+	} else {
+		rm.byPrefix[pfx] = prefixContributors{many: map[tailcfg.NodeID]contribKind{
+			c.id: c.kind, id: kind,
+		}}
 	}
-	nodes[id] = kind
 }
 
 func (rm *RouteManager) dropContrib(id tailcfg.NodeID, pfx netip.Prefix) {
-	nodes := rm.byPrefix[pfx]
-	delete(nodes, id)
-	if len(nodes) == 0 {
-		delete(rm.byPrefix, pfx)
+	c, exists := rm.byPrefix[pfx]
+	if !exists {
+		return
+	}
+	if c.many == nil {
+		if c.id == id {
+			delete(rm.byPrefix, pfx)
+		}
+		return
+	}
+	delete(c.many, id)
+	if len(c.many) == 1 {
+		for remaining, kind := range c.many {
+			rm.byPrefix[pfx] = prefixContributors{id: remaining, kind: kind}
+		}
 	}
 }
 
@@ -866,7 +906,11 @@ func (rm *RouteManager) eligible(id tailcfg.NodeID, pfx netip.Prefix, kind contr
 func (rm *RouteManager) desiredFor(pfx netip.Prefix) (out *PeerRoute, os bool) {
 	var bestID tailcfg.NodeID
 	var bestScore int
-	for id, kind := range rm.byPrefix[pfx] {
+	c, exists := rm.byPrefix[pfx]
+	if !exists {
+		return nil, false
+	}
+	for id, kind := range c.all {
 		if !rm.eligible(id, pfx, kind) {
 			continue
 		}
