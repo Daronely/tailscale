@@ -536,6 +536,7 @@ func (m *Mutation) Commit() Result {
 	var res Result
 	dirty := make(set.Set[netip.Prefix])
 	fullRebuild := false
+	startedWithoutPeers := len(rm.peers) == 0
 
 	// before records each affected peer's key and allowed prefixes
 	// as of the start of the commit, so Result.AllowedIPs can be
@@ -633,7 +634,10 @@ func (m *Mutation) Commit() Result {
 	}
 
 	ops = nil
-	if fullRebuild {
+	// When populating an empty manager, build private tables in place and
+	// publish once. Updates to populated managers keep the incremental path
+	// and its snapshot isolation.
+	if fullRebuild || (startedWithoutPeers && len(dirty) > 0) {
 		rm.rebuildAll(&res)
 	} else if len(dirty) > 0 {
 		rm.applyDirty(dirty, &res)
